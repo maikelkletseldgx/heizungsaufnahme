@@ -90,6 +90,7 @@
   .grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0 8px; }
   .grid-plz { display: grid; grid-template-columns: 100px 1fr; gap: 0 10px; }
   .grid-year { display: grid; grid-template-columns: 84px 1fr; gap: 0 10px; }
+  .grid-raum { display: grid; grid-template-columns: 1fr 116px; gap: 0 10px; }
   .chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; }
   .chip {
     min-height: 46px; min-width: 54px; padding: 8px 15px; border-radius: 999px;
@@ -446,6 +447,7 @@ function freshState() {
     cur: { u: null, raum: '', edit: null, editUnit: null, ret: null },
     draftUnit: null,
     draftRoom: '',
+    draftRoomTemp: '',
     draftHk: null,
     exportedAt: null,
   };
@@ -457,6 +459,7 @@ function migrateHk(h) {
   if (typeof t === 'number' && t > 30) h.tiefe = String(Math.round(t) / 10).replace('.', ',');
   if (!Array.isArray(h.fotos)) h.fotos = h.foto ? [h.foto] : [];
   delete h.foto;
+  if (h.raumtemp === undefined) h.raumtemp = '';
 }
 
 let S = freshState();
@@ -508,13 +511,19 @@ const totalHk = () => S.units.reduce((n, u) => n + u.hk.length, 0);
 const totalFotos = () => S.units.reduce((n, u) => n + u.hk.reduce((m, h) => m + h.fotos.length, 0), 0);
 const nextUnitNr = () => S.units.reduce((m, u) => Math.max(m, parseInt(u.nr, 10) || 0), 0) + 1;
 const dataStamp = () => JSON.stringify([S.meta, S.plaene, S.units]);
+// Raumtemperatur gehört zum Raum: alle Heizkörper eines Raums einer Wohneinheit tragen denselben Wert ('' = keine Angabe).
+const cleanTemp = (v) => String(v ?? '').replace(/°\s*C?/gi, '').trim();
+const tempText = (h) => (cleanTemp(h.raumtemp) ? `${cleanTemp(h.raumtemp)} °C` : 'keine Angabe');
+const roomTemp = (u, raum) => { const h = u.hk.find((x) => x.raum === raum && cleanTemp(x.raumtemp)); return h ? cleanTemp(h.raumtemp) : ''; };
+const TEMP_CHIPS = ['', '16', '17', '18', '19', '20', '21', '22', '24'];
+const tempLabel = (x) => (x ? `${x} °C` : 'keine Angabe');
 
 function newHkDraft(raum) {
   const u = curUnit();
   const prev = u.hk[u.hk.length - 1] || S.units.flatMap((x) => x.hk).pop();
   const ventil = { hersteller: '', modell: '', dimension: '', aufbau: '', abstand: '', rohr: '' };
   if (prev) for (const k of VENTIL_KOPIE) if (prev.ventil[k] !== undefined) ventil[k] = prev.ventil[k];
-  S.draftHk = { raum, breite: '', hoehe: '', tiefe: '', typ: '', typ_sonst: '', ventil, fotos: [], bemerkung: '', _kopiert: !!prev };
+  S.draftHk = { raum, raumtemp: roomTemp(u, raum), breite: '', hoehe: '', tiefe: '', typ: '', typ_sonst: '', ventil, fotos: [], bemerkung: '', _kopiert: !!prev };
 }
 
 /* ================= Validierung & Toast ================= */
@@ -610,7 +619,7 @@ function hkList(u, ui, withActions) {
   return u.hk.map((h, i) => `<div class="hk">
       <div class="hk-main">
         <div class="hk-title">${esc(hkNr(u, i))} · ${esc(h.raum)}${h.fotos.length ? ` <span class="opt">· ${h.fotos.length} Foto${h.fotos.length > 1 ? 's' : ''}</span>` : ''}</div>
-        <div class="hk-sub">${esc(h.breite)} × ${esc(h.hoehe)} cm · T ${esc(h.tiefe || '–')} cm · Typ ${esc(typText(h))}</div>
+        <div class="hk-sub">${esc(h.breite)} × ${esc(h.hoehe)} cm · T ${esc(h.tiefe || '–')} cm · Typ ${esc(typText(h))} · Raumtemp. ${esc(tempText(h))}</div>
         <div class="hk-sub">${esc(ventilText(h.ventil)) || '–'}</div>
         ${withActions && !String(h.ventil.abstand).trim() ? '<span class="hk-warn">Abstand zum Kessel fehlt</span>' : ''}
       </div>
@@ -724,6 +733,12 @@ const screens = {
         ${field('Raum', 'draftRoom', { req: 1, cap: 1, enterkeyhint: 'done' })}
         ${vorhanden.length ? `<div class="field"><span>Bereits aufgenommen</span></div>${chips('draftRoom', vorhanden)}` : ''}
       </section>
+      <section class="card">
+        <h2>Raumtemperatur <span class="opt">optional</span></h2>
+        <p class="opt" style="margin:0 0 10px">Gewünschte Innentemperatur, falls der Kunde es wärmer oder kühler als die Normtemperatur haben möchte.</p>
+        ${chips('draftRoomTemp', TEMP_CHIPS, tempLabel)}
+        ${field('Oder eintippen (°C)', 'draftRoomTemp', { inputmode: 'decimal', ph: 'keine Angabe', enterkeyhint: 'done' })}
+      </section>
       ${u.hk.length ? btn(`Wohneinheit ${esc(u.nr)} abschließen`, 'unitFinish') : ''}
       ${bar(btn('Zurück', 'roomBack', 'ghost'), btn('Weiter: Heizkörper', 'roomNext', 'primary'))}
     `;
@@ -739,7 +754,10 @@ const screens = {
       <div class="crumbs">Wohneinheit ${esc(u.nr)} › ${esc(d.raum)}</div>
       <h1>Heizkörper ${esc(nr)}</h1>
       <section class="card">
-        ${field('Raum', 'draftHk.raum', { req: 1, cap: 1 })}
+        <div class="grid-raum">
+          ${field('Raum', 'draftHk.raum', { req: 1, cap: 1 })}
+          ${field('Raumtemp. °C', 'draftHk.raumtemp', { inputmode: 'decimal', ph: 'k. A.' })}
+        </div>
         <h2 style="margin-top:4px">Abmessungen</h2>
         <div class="grid3">
           ${field('Breite cm', 'draftHk.breite', { req: 1, inputmode: 'decimal', ph: '180' })}
@@ -791,7 +809,7 @@ const screens = {
       <div class="crumbs">Wohneinheit ${esc(u.nr)}${u.name ? ' · ' + esc(u.name) : ''}</div>
       <p style="margin:6px 0 4px"><span class="badge">Gespeichert</span></p>
       <h1>Heizkörper ${esc(hkNr(u, i))} · ${esc(h.raum)}</h1>
-      <p class="lead">${esc(h.breite)} × ${esc(h.hoehe)} cm, Typ ${esc(typText(h))}${h.fotos.length ? `, ${h.fotos.length} Foto${h.fotos.length > 1 ? 's' : ''}` : ''}. Wie geht es weiter?</p>
+      <p class="lead">${esc(h.breite)} × ${esc(h.hoehe)} cm, Typ ${esc(typText(h))}, Raumtemperatur ${esc(tempText(h))}${h.fotos.length ? `, ${h.fotos.length} Foto${h.fotos.length > 1 ? 's' : ''}` : ''}. Wie geht es weiter?</p>
       ${choice(`Weiterer Heizkörper im Raum „${esc(S.cur.raum)}“`, 'Im selben Raum ist noch ein Heizkörper.', 'sameRoom')}
       ${choice('Nächsten Raum aufnehmen', 'Weiter mit dem nächsten Raum.', 'nextRoom', true)}
       ${choice(`Wohneinheit ${esc(u.nr)} abschließen`, 'Alle Räume dieser Wohneinheit sind erfasst.', 'unitFinish')}
@@ -941,6 +959,10 @@ function copyHeizkoerper(src) {
 const actions = {
   set(d) {
     setPath(d.path, d.value);
+    if (d.path === 'draftRoom' && S.cur.u != null && curUnit()) {
+      const t = roomTemp(curUnit(), d.value);
+      if (t) S.draftRoomTemp = t;
+    }
     if (d.path === 'draftHk.typ') {
       const h = S.draftHk;
       const t = KERMI_TIEFE[d.value];
@@ -970,6 +992,7 @@ const actions = {
       S.cur.u = S.units.length - 1;
       S.draftUnit = null;
       S.draftRoom = '';
+      S.draftRoomTemp = '';
       go(src ? 'abstaende' : 'room');
     }
   },
@@ -993,6 +1016,8 @@ const actions = {
     S.cur.raum = S.draftRoom.trim();
     S.cur.edit = null;
     newHkDraft(S.cur.raum);
+    const t = cleanTemp(S.draftRoomTemp);
+    if (t) S.draftHk.raumtemp = t;
     go('radiator');
   },
   roomBack() {
@@ -1008,9 +1033,11 @@ const actions = {
     if (!validate(hkReq())) return;
     const h = clone(S.draftHk);
     h.raum = h.raum.trim();
+    h.raumtemp = cleanTemp(h.raumtemp);
     delete h._kopiert;
     delete h._tiefeAuto;
     const u = curUnit();
+    for (const x of u.hk) if (x.raum === h.raum) x.raumtemp = h.raumtemp;
     if (S.cur.edit !== null) {
       u.hk[S.cur.edit] = h;
       S.cur.edit = null;
@@ -1033,7 +1060,7 @@ const actions = {
     gcFiles();
   },
   sameRoom() { newHkDraft(S.cur.raum); go('radiator'); },
-  nextRoom() { S.draftRoom = ''; go('room'); },
+  nextRoom() { S.draftRoom = ''; S.draftRoomTemp = ''; go('room'); },
   unitFinish() { curUnit().done = true; go('unitDone'); },
   unitNew() { startUnit(); },
   overview() { go('overview'); },
@@ -1053,7 +1080,7 @@ const actions = {
     render(true);
     gcFiles();
   },
-  addHk(d) { S.cur.u = +d.u; S.draftRoom = ''; go('room'); },
+  addHk(d) { S.cur.u = +d.u; S.draftRoom = ''; S.draftRoomTemp = ''; go('room'); },
   editHk(d) {
     S.cur.u = +d.u;
     S.cur.edit = +d.i;
@@ -1148,12 +1175,12 @@ document.addEventListener('click', (e) => {
 });
 
 /* ================= Export ================= */
-const HK_HEAD = ['Nr.', 'Raum', 'Breite [cm]', 'Höhe [cm]', 'Tiefe [cm]', 'Typ', 'Ventil Hersteller', 'Ventil Modell', 'Dimension', 'Aufbau', 'Abstand Ventil–Kessel [m]', 'Rohrmaterial', 'Fotos', 'Bemerkung'];
-const HK_COLS = [8, 16, 11, 10, 11, 8, 20, 30, 14, 18, 14, 18, 34, 30].map((wch) => ({ wch }));
+const HK_HEAD = ['Nr.', 'Raum', 'Raumtemperatur [°C]', 'Breite [cm]', 'Höhe [cm]', 'Tiefe [cm]', 'Typ', 'Ventil Hersteller', 'Ventil Modell', 'Dimension', 'Aufbau', 'Abstand Ventil–Kessel [m]', 'Rohrmaterial', 'Fotos', 'Bemerkung'];
+const HK_COLS = [8, 16, 13, 11, 10, 11, 8, 20, 30, 14, 18, 14, 18, 34, 30].map((wch) => ({ wch }));
 const fotoNames = (u, i, h) => h.fotos.map((_, k) => `Fotos/${hkNr(u, i)}_${slug(h.raum)}_${k + 1}.jpg`);
 function hkRow(u, h, i) {
   const t = typText(h);
-  return [hkNr(u, i), h.raum, num(h.breite), num(h.hoehe), num(h.tiefe), /^\d+$/.test(t) ? Number(t) : t,
+  return [hkNr(u, i), h.raum, cleanTemp(h.raumtemp) ? num(cleanTemp(h.raumtemp)) : 'keine Angabe', num(h.breite), num(h.hoehe), num(h.tiefe), /^\d+$/.test(t) ? Number(t) : t,
     val(h.ventil, 'hersteller'), h.ventil.modell, val(h.ventil, 'dimension'), val(h.ventil, 'aufbau'),
     num(h.ventil.abstand), val(h.ventil, 'rohr'), fotoNames(u, i, h).join(', '), h.bemerkung || ''];
 }
@@ -1208,7 +1235,7 @@ function summaryText() {
   if (m.bemerkung) lines.push(`Bemerkung: ${m.bemerkung}`);
   for (const u of S.units) {
     lines.push('', `Wohnung ${u.nr}${u.name ? ' – ' + u.name : ''} (${u.hk.length} Heizkörper${u.kopieVon ? `, baugleich wie WE ${u.kopieVon}` : ''})`);
-    u.hk.forEach((h, i) => lines.push(`  ${hkNr(u, i)} ${h.raum}: ${h.breite}×${h.hoehe} cm, T ${h.tiefe || '–'} cm, Typ ${typText(h)} | ${ventilText(h.ventil)}${h.bemerkung ? ' | ' + h.bemerkung : ''}`));
+    u.hk.forEach((h, i) => lines.push(`  ${hkNr(u, i)} ${h.raum} (Raumtemperatur ${tempText(h)}): ${h.breite}×${h.hoehe} cm, T ${h.tiefe || '–'} cm, Typ ${typText(h)} | ${ventilText(h.ventil)}${h.bemerkung ? ' | ' + h.bemerkung : ''}`));
   }
   return lines.join('\r\n');
 }
