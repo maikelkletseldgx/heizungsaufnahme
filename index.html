@@ -438,6 +438,7 @@ function freshState() {
     screen: 'object',
     meta: {
       aufnehmender: '', datum: today(), eigentuemer: '', strasse: '', plz: '', ort: '', anzahlWE: '',
+      baujahrGebaeude: '', baujahrHeizung: '',
       energietraeger: 'Gas', einheit: 'kWh',
       verbrauch: [y - 3, y - 2, y - 1].map((j) => ({ jahr: String(j), wert: '' })),
       bemerkung: '',
@@ -549,6 +550,7 @@ function validate(list) {
 const OBJ_REQ = [
   ['meta.aufnehmender', 'Aufgenommen von'], ['meta.datum', 'Datum'], ['meta.eigentuemer', 'Eigentümer'],
   ['meta.strasse', 'Straße'], ['meta.plz', 'PLZ'], ['meta.ort', 'Ort'], ['meta.anzahlWE', 'Anzahl Wohneinheiten'],
+  ['meta.baujahrGebaeude', 'Baujahr Gebäude'], ['meta.baujahrHeizung', 'Baujahr Heizung'],
 ];
 function hkReq() {
   const d = S.draftHk;
@@ -588,6 +590,9 @@ function chips(path, options, labelFn = (x) => x, cls = 'chips') {
     .map((x) => `<button type="button" class="chip${v === x ? ' on' : ''}" data-action="set" data-path="${path}" data-value="${esc(x)}">${esc(labelFn(x))}</button>`)
     .join('')}</div>`;
 }
+// Einzelne Taste „unbekannt“ unter einem Pflichtfeld (die rote Markierung trägt nur das Feld selbst)
+const unbekanntChip = (path) =>
+  `<div class="chips"><button type="button" class="chip${getPath(path) === 'unbekannt' ? ' on' : ''}" data-action="set" data-path="${path}" data-value="unbekannt">unbekannt</button></div>`;
 // Bildkacheln zur Auswahl (Heizkörpertyp, Ventilaufbau)
 function tiles(path, items, cls = '') {
   const v = getPath(path);
@@ -652,6 +657,20 @@ const screens = {
         ${field('Anzahl Wohneinheiten', 'meta.anzahlWE', { req: 1, inputmode: 'numeric', pattern: '[0-9]*', ph: 'z. B. 6' })}
       </section>
       <section class="card">
+        <h2>Baujahre</h2>
+        <div class="grid2">
+          <div>
+            ${field('Baujahr Gebäude', 'meta.baujahrGebaeude', { req: 1, inputmode: 'numeric', pattern: '[0-9]*', ph: 'z. B. 1972' })}
+            ${unbekanntChip('meta.baujahrGebaeude')}
+          </div>
+          <div>
+            ${field('Baujahr Heizung', 'meta.baujahrHeizung', { req: 1, inputmode: 'numeric', pattern: '[0-9]*', ph: 'z. B. 1998' })}
+            ${unbekanntChip('meta.baujahrHeizung')}
+          </div>
+        </div>
+        <p class="opt" style="margin:0">Baujahr Heizung = Kessel bzw. Wärmeerzeuger. Wenn nicht bekannt: „unbekannt“ antippen.</p>
+      </section>
+      <section class="card">
         <h2>Verbrauch letzte 3 Jahre <span class="opt">optional</span></h2>
         ${chips('meta.energietraeger', ['Gas', 'Öl'])}
         <div class="field"><span>Einheit</span></div>
@@ -671,7 +690,7 @@ const screens = {
       </section>
       <section class="card">
         <h2>Bemerkung <span class="opt">optional</span></h2>
-        ${field('Hinweise zum Objekt', 'meta.bemerkung', { type: 'textarea', ph: 'z. B. Kessel im Keller, Baujahr, Besonderheiten' })}
+        ${field('Hinweise zum Objekt', 'meta.bemerkung', { type: 'textarea', ph: 'z. B. Kessel im Keller, Sanierungen, Besonderheiten' })}
       </section>
       ${bar(btn(editing ? 'Speichern' : 'Weiter: Wohneinheit 1', 'objectNext', 'primary'))}
     `;
@@ -857,6 +876,8 @@ const screens = {
         <dl>
           <dt>Eigentümer</dt><dd>${esc(m.eigentuemer) || '–'}</dd>
           <dt>Anschrift</dt><dd>${esc(m.strasse)}, ${esc(m.plz)} ${esc(m.ort)}</dd>
+          <dt>Baujahr Gebäude</dt><dd>${esc(m.baujahrGebaeude) || '<span class="hk-warn">fehlt</span>'}</dd>
+          <dt>Baujahr Heizung</dt><dd>${esc(m.baujahrHeizung) || '<span class="hk-warn">fehlt</span>'}</dd>
           <dt>Aufnahme</dt><dd>${esc(m.aufnehmender)}, ${esc(fmtDate(m.datum))}</dd>
           <dt>Verbrauch</dt><dd>${verbrauch.length ? esc(m.energietraeger) + ': ' + verbrauch.map((v) => `${esc(v.jahr)}: ${esc(v.wert)} ${esc(m.einheit)}`).join('<br>') : '–'}</dd>
           <dt>Pläne</dt><dd>${S.plaene.length ? S.plaene.map((p) => esc(p.name)).join('<br>') : '–'}</dd>
@@ -1192,7 +1213,8 @@ function buildXlsx() {
   const obj = [
     ['Heizungsaufnahme – Heizlastberechnung & hydraulischer Abgleich'], [],
     ['Eigentümer', m.eigentuemer], ['Straße, Nr.', m.strasse], ['PLZ, Ort', `${m.plz} ${m.ort}`],
-    ['Anzahl Wohneinheiten', num(m.anzahlWE)], ['Aufgenommene Wohneinheiten', S.units.length], ['Heizkörper gesamt', totalHk()],
+    ['Anzahl Wohneinheiten', num(m.anzahlWE)],
+    ['Baujahr Gebäude', num(m.baujahrGebaeude || '')], ['Baujahr Heizung', num(m.baujahrHeizung || '')], ['Aufgenommene Wohneinheiten', S.units.length], ['Heizkörper gesamt', totalHk()],
     ['Aufgenommen von', m.aufnehmender], ['Datum', fmtDate(m.datum)], [],
     [`Energieverbrauch ${m.energietraeger}`], ['Jahr', `Verbrauch [${m.einheit}]`],
     ...m.verbrauch.map((v) => [num(v.jahr), num(v.wert)]), [],
@@ -1227,6 +1249,7 @@ function summaryText() {
     'Heizungsaufnahme – Heizlastberechnung & hydraulischer Abgleich', '',
     `Eigentümer: ${m.eigentuemer}`,
     `Anschrift: ${m.strasse}, ${m.plz} ${m.ort}`,
+    `Baujahr Gebäude: ${m.baujahrGebaeude || '–'} · Baujahr Heizung: ${m.baujahrHeizung || '–'}`,
     `Aufgenommen von: ${m.aufnehmender} am ${fmtDate(m.datum)}`,
     `Wohneinheiten: ${m.anzahlWE} angegeben, ${S.units.length} aufgenommen · Heizkörper gesamt: ${totalHk()}`,
   ];
